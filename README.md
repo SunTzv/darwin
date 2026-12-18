@@ -40,6 +40,21 @@ python bot.py
 
 That's it.
 
+## Docker
+
+`agy` is baked into the image, `./evolved` is bind-mounted so generated cogs persist across rebuilds, and `agy_auth` persists your Antigravity OAuth session.
+
+```bash
+cp .env.example .env
+# fill in DISCORD_TOKEN and LLM_* in .env
+docker compose up -d --build
+docker compose exec -it darwin agy login   # one-time Google OAuth
+docker compose logs -f
+```
+
+- Using Ollama on your Linux host? Set `LLM_BASE_URL=http://host.docker.internal:11434/v1`.
+- Non-1000 host UID/GID? Build with `UID=$(id -u) GID=$(id -g) docker compose up -d --build` so `./evolved` stays writable.
+
 ---
 
 ## Layout
@@ -49,6 +64,8 @@ bot.py            # entry point + safe extension loading
 cogs/core.py      # ping, chat, @mention listener, LLM helper
 cogs/evolve.py    # owner-only evolve (via agy) & evolve undo
 evolved/          # where generated cogs live (gitignored, safe-loaded on boot)
+Dockerfile        # python-slim + non-root user + agy
+compose.yaml      # persistent evolved/ & agy_auth volumes
 ```
 
 ---

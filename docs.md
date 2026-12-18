@@ -60,7 +60,7 @@ flowchart TD
 1. Reads `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, and optional comma-separated `LLM_FALLBACK_MODEL` from `.env`.
    - Defaults: `gemini-3.5-flash-lite` with fallback `gemma-4-31b-it` on Gemini's OpenAI-compatible endpoint.
 2. Checks `urlparse(base_url).hostname`:
-   - If `LLM_API_KEY` is missing, only allows `localhost`, `127.0.0.1`, `::1`, or `ollama`.
+   - If `LLM_API_KEY` is missing, only allows `localhost`, `127.0.0.1`, `::1`, `ollama`, or `host.docker.internal`.
 3. Builds the ordered model list `[primary, *fallbacks]` (deduplicated) and loops through them using `httpx.AsyncClient(timeout=timeout)` (default `45.0s`, applied per model request inside the loop):
    - For `gemma*` models (matching the segment after `/` for provider-prefixed IDs like `google/gemma-4-31b-it`), folds the system prompt into the user message instead of sending a separate `system` role.
    - Posts to `<base_url>/chat/completions`.
