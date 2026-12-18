@@ -2,7 +2,7 @@
 
 > *a Discord bot that writes its own commands when you ask it to.*
 
-A tiny, clone-and-run self-evolving Discord bot in Python (`discord.py`). No database, no slash command boilerplate, no extra fluff — just clone, drop in your keys, and run.
+A tiny, clone-and-run self-evolving Discord bot in Python (`discord.py`). Server-only (DMs are ignored), no database, no slash command boilerplate, no extra fluff — just clone, drop in your keys, and run.
 
 ---
 
@@ -10,9 +10,9 @@ A tiny, clone-and-run self-evolving Discord bot in Python (`discord.py`). No dat
 
 - **`ping`** — checks latency (`!ping` or `@darwin ping`)
 - **`chat`** — talk to whatever LLM you plug in (`!chat <msg>` or just `@darwin <msg>`)
-- **`evolve <prompt>`** — owner-only. asks the LLM to write a fresh standalone cog into `evolved/`, checks it with `ast.parse` (and catches obvious dumb stuff), and hot-loads it on the spot. broke something or bored of it? **`evolve undo <name>`** unloads and deletes it.
+- **`evolve <prompt>`** — owner-only. runs **Antigravity (`agy`)** in a scrubbed-env subprocess to write a fresh standalone cog into `evolved/`, checks it with `ast.parse` (and catches obvious dumb stuff), and hot-loads it on the spot. broke something or bored of it? **`evolve undo <name>`** unloads and deletes it.
 
-> **Heads up:** `evolve` executes LLM-generated Python directly on your host. The AST check is only a basic sanity check, not a sandbox — keep it owner-only.
+> **Heads up:** `evolve` runs **Antigravity (`agy`)** and executes agent-generated Python directly on your host. If `agy` isn't installed yet, the first `evolve` call installs it automatically (Linux/macOS) and tells you to run `agy login` for Google OAuth. The AST check is only a basic sanity check, not a sandbox — keep it owner-only.
 
 ---
 
@@ -47,7 +47,7 @@ That's it.
 ```text
 bot.py            # entry point + safe extension loading
 cogs/core.py      # ping, chat, @mention listener, LLM helper
-cogs/evolve.py    # owner-only evolve & evolve undo
+cogs/evolve.py    # owner-only evolve (via agy) & evolve undo
 evolved/          # where generated cogs live (gitignored, safe-loaded on boot)
 ```
 
