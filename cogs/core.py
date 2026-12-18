@@ -89,6 +89,8 @@ async def ask_llm(prompt: str, *, system: str = SYSTEM_PROMPT, timeout: float = 
 
             if resp.status_code >= 400:
                 detail = resp.text[:300].strip()
+                if api_key and len(api_key) >= 8:
+                    detail = detail.replace(api_key, "[REDACTED]")
                 msg = f"{model}: HTTP {resp.status_code} {detail}".strip()
                 if resp.status_code in (401, 403):
                     raise RuntimeError(f"LLM auth error ({msg})")
@@ -147,7 +149,7 @@ class Core(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
-        if message.author.bot or self.bot.user is None:
+        if message.author.bot or message.guild is None or self.bot.user is None:
             return
         if self.bot.user not in message.mentions:
             return

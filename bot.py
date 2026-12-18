@@ -47,6 +47,11 @@ class DarwinBot(commands.Bot):
             except Exception as exc:
                 print(f"Skipped broken extension {ext}: {exc}", file=sys.stderr)
 
+    async def process_commands(self, message: discord.Message) -> None:
+        if message.guild is None:
+            return
+        await super().process_commands(message)
+
     async def on_ready(self) -> None:
         print(f"Logged in as {self.user} (ID: {self.user.id})")
 
