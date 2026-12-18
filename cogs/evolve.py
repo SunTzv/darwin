@@ -1,5 +1,6 @@
 import ast
 import asyncio
+import importlib
 import re
 import sys
 from pathlib import Path
@@ -25,15 +26,20 @@ Rules:
 """
 
 
+MAX_DISCORD_LEN = 1950
+
+
+def _clamp(text: str, limit: int = MAX_DISCORD_LEN) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3] + "..."
+
+
 def _strip_code_fences(text: str) -> str:
     stripped = text.strip()
-    match = re.match(r"^```(?:python|py)?\s*\n(.*?)\n```$", stripped, flags=re.DOTALL | re.IGNORECASE)
+    match = re.search(r"```(?:python|py)?[ \t]*\r?\n(.*?)\r?\n?```", stripped, flags=re.DOTALL | re.IGNORECASE)
     if match:
         return match.group(1).strip()
-    if stripped.startswith("```"):
-        lines = stripped.splitlines()
-        if len(lines) >= 2 and lines[-1].strip() == "```":
-            return "\n".join(lines[1:-1]).strip()
     return stripped
 
 
@@ -130,7 +136,9 @@ class Evolve(commands.Cog):
         self._lock = asyncio.Lock()
 
     async def cog_check(self, ctx: commands.Context) -> bool:
-        return await self.bot.is_owner(ctx.author)
+        if not await self.bot.is_owner(ctx.author):
+            raise commands.NotOwner("Owner only.")
+        return True
 
     def _unique_name(self, base: str) -> str:
         candidate = base
@@ -140,7 +148,7 @@ class Evolve(commands.Cog):
             idx += 1
         return candidate
 
-    @commands.group(name="evolve", invoke_without_command=True)
+    @commands.group(name="evolve", invoke_without_command=True, case_insensitive=True)
     async def evolve(self, ctx: commands.Context, *, prompt: str = "") -> None:
         """Ask the LLM to write a new cog into evolved/ and hot-load it."""
         prompt = prompt.strip()
@@ -148,32 +156,51 @@ class Evolve(commands.Cog):
             await ctx.reply(
                 "Usage: `evolve <what to build>` or `evolve undo <name>`",
                 mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
             )
             return
 
         if self._lock.locked():
-            await ctx.reply("Already evolving another cog. Try again in a moment.", mention_author=False)
+            await ctx.reply(
+                "Already evolving another cog. Try again in a moment.",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
             return
 
         async with self._lock:
-            existing_cmds = sorted(cmd.name for cmd in self.bot.commands)
+            existing_names: set[str] = set()
+            for cmd in self.bot.commands:
+                existing_names.add(cmd.name)
+                existing_names.update(cmd.aliases)
+            existing_cmds = sorted(existing_names)
             user_prompt = (
                 f"Create a new discord.py cog for this request:\n{prompt}\n\n"
                 f"Existing command names (do not reuse): {', '.join(existing_cmds) or '(none)'}"
             )
 
-            status = await ctx.reply("Evolving...", mention_author=False)
+            status = await ctx.reply(
+                "Evolving...",
+                mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
             try:
                 async with ctx.channel.typing():
-                    raw = await ask_llm(user_prompt, system=EVOLVE_SYSTEM_PROMPT)
+                    raw = await ask_llm(user_prompt, system=EVOLVE_SYSTEM_PROMPT, timeout=90.0)
             except Exception as exc:
-                await status.edit(content=f"LLM error: {exc}")
+                await status.edit(
+                    content=_clamp(f"LLM error: {exc}"),
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
                 return
 
             code = _strip_code_fences(raw)
             ok, reason = validate_cog_code(code)
             if not ok:
-                await status.edit(content=f"Rejected generated cog: {reason}")
+                await status.edit(
+                    content=_clamp(f"Rejected generated cog: {reason}"),
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
                 return
 
             class_name = _extract_cog_class_name(code)
@@ -184,6 +211,7 @@ class Evolve(commands.Cog):
             ext_name = f"evolved.{name}"
 
             target.write_text(code + "\n", encoding="utf-8")
+            importlib.invalidate_caches()
             try:
                 # Clear any stale module cache before loading
                 sys.modules.pop(ext_name, None)
@@ -191,7 +219,10 @@ class Evolve(commands.Cog):
             except Exception as exc:
                 target.unlink(missing_ok=True)
                 sys.modules.pop(ext_name, None)
-                await status.edit(content=f"Failed to load `{ext_name}` (rolled back): `{exc}`")
+                await status.edit(
+                    content=_clamp(f"Failed to load `{ext_name}` (rolled back): `{exc}`"),
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
                 return
 
             new_cmds = sorted(
@@ -199,7 +230,7 @@ class Evolve(commands.Cog):
             )
             cmd_info = f" Commands: {', '.join(f'`{c}`' for c in new_cmds)}" if new_cmds else ""
             await status.edit(
-                content=(
+                content=_clamp(
                     f"Evolved and loaded `{ext_name}` (`evolved/{name}.py`).{cmd_info}\n"
                     f"Undo with: `evolve undo {name}`"
                 ),
@@ -212,7 +243,11 @@ class Evolve(commands.Cog):
         async with self._lock:
             target = _resolve_evolved_path(name)
             if target is None:
-                await ctx.reply("Invalid cog name.", mention_author=False)
+                await ctx.reply(
+                    "Invalid cog name.",
+                    mention_author=False,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
                 return
 
             clean = target.stem
@@ -225,7 +260,11 @@ class Evolve(commands.Cog):
                     await self.bot.unload_extension(ext_name)
                     unloaded = True
                 except Exception as exc:
-                    await ctx.reply(f"Failed to unload `{ext_name}`: `{exc}`", mention_author=False)
+                    await ctx.reply(
+                        _clamp(f"Failed to unload `{ext_name}`: `{exc}`"),
+                        mention_author=False,
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
                     return
 
             sys.modules.pop(ext_name, None)
@@ -235,7 +274,11 @@ class Evolve(commands.Cog):
                 removed = True
 
             if not unloaded and not removed:
-                await ctx.reply(f"No evolved cog named `{clean}` found.", mention_author=False)
+                await ctx.reply(
+                    _clamp(f"No evolved cog named `{clean}` found."),
+                    mention_author=False,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
                 return
 
             actions = []
@@ -244,8 +287,9 @@ class Evolve(commands.Cog):
             if removed:
                 actions.append(f"deleted `evolved/{clean}.py`")
             await ctx.reply(
-                f"Done: {' and '.join(actions)} (`{ext_name}`).",
+                _clamp(f"Done: {' and '.join(actions)} (`{ext_name}`)."),
                 mention_author=False,
+                allowed_mentions=discord.AllowedMentions.none(),
             )
 
 
