@@ -59,9 +59,10 @@ async def on_command_error(ctx: commands.Context, error: commands.CommandError) 
     if isinstance(error, commands.CommandNotFound) or getattr(error, "handled", False):
         return
     if isinstance(error, commands.NotOwner):
-        await ctx.reply("Owner only.", mention_author=False)
+        await ctx.reply("Owner only.", mention_author=False, allowed_mentions=discord.AllowedMentions.none())
         return
-    await ctx.reply(f"Error: {error}", mention_author=False)
+    msg = f"Error: {error}"[:1950]
+    await ctx.reply(msg, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
 
 
 if __name__ == "__main__":
