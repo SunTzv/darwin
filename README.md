@@ -52,8 +52,22 @@ docker compose exec -it darwin agy login   # one-time Google OAuth
 docker compose logs -f
 ```
 
+Using **Podman** instead (no Docker daemon needed)?
+
+```bash
+podman build --build-arg UID=$(id -u) --build-arg GID=$(id -g) -t darwin .
+podman run -d --name darwin --init --userns=keep-id \
+  --env-file .env \
+  -v ./evolved:/app/evolved:Z \
+  -v darwin_agy_auth:/home/darwin/.gemini \
+  darwin
+podman exec -it darwin agy login   # one-time Google OAuth
+podman logs -f darwin
+```
+
 - Using Ollama on your Linux host? Set `LLM_BASE_URL=http://host.docker.internal:11434/v1`.
-- Non-1000 host UID/GID? Build with `UID=$(id -u) GID=$(id -g) docker compose up -d --build` so `./evolved` stays writable.
+- Non-1000 host UID/GID with Docker? Build with `UID=$(id -u) GID=$(id -g) docker compose up -d --build` so `./evolved` stays writable.
+- On Fedora/RHEL with SELinux enforcing, `:Z` on `./evolved:/app/evolved:Z` (already shown in the Podman command above) lets the container write generated cogs.
 
 ---
 
