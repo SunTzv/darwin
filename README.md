@@ -12,6 +12,8 @@ A tiny, clone-and-run self-evolving Discord bot in Python (`discord.py`). No dat
 - **`chat`** — talk to whatever LLM you plug in (`!chat <msg>` or just `@darwin <msg>`)
 - **`evolve <prompt>`** — owner-only. asks the LLM to write a fresh standalone cog into `evolved/`, checks it with `ast.parse` (and catches obvious dumb stuff), and hot-loads it on the spot. broke something or bored of it? **`evolve undo <name>`** unloads and deletes it.
 
+> **Heads up:** `evolve` executes LLM-generated Python directly on your host. The AST check is only a basic sanity check, not a sandbox — keep it owner-only.
+
 ---
 
 ## Setup
@@ -27,7 +29,7 @@ cp .env.example .env
 
 Open `.env` and fill in `DISCORD_TOKEN` plus your LLM details. Any OpenAI-compatible endpoint works:
 
-- **Gemini:** `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai` · `LLM_MODEL=gemini-3.5-flash-lite` (fallback: `gemma-4-31b-it`)
+- **Gemini:** `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai` · `LLM_MODEL=gemini-3.5-flash-lite` (optional comma-separated `LLM_FALLBACK_MODEL`, defaults to `gemma-4-31b-it`; leave blank to disable fallback)
 - **OpenAI / OpenRouter / Ollama:** just swap the base URL and model
 
 Turn on **Message Content Intent** in the [Discord Developer Portal](https://discord.com/developers/applications) or the bot won't see commands.
