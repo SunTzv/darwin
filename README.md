@@ -2,21 +2,26 @@
 
 > *a Discord bot that writes its own commands when you ask it to.*
 
-A tiny, clone-and-run self-evolving Discord bot in Python (`discord.py`). Server-only (DMs are ignored), no database, no slash command boilerplate, no extra fluff — just clone, drop in your keys, and run.
+A tiny, clone-and-run self-evolving Discord bot in Python 3.11+ (`discord.py`). Server-only (DMs are ignored), no database, no slash command boilerplate, no extra fluff — just clone, drop in your keys, and run.
 
 ---
 
 ## What it does
 
 - **`ping`** — checks latency (`!ping` or `@darwin ping`)
-- **`chat`** — talk to whatever LLM you plug in (`!chat <msg>` or just `@darwin <msg>`)
-- **`evolve <prompt>`** — owner-only. runs **Antigravity (`agy`)** in a scrubbed-env subprocess to write a fresh standalone cog into `evolved/`, checks it with `ast.parse` (and catches obvious dumb stuff), and hot-loads it on the spot. broke something or bored of it? **`evolve undo <name>`** unloads and deletes it.
+- **`chat`** — talk to whatever LLM you plug in (`!chat <msg>` or just `@darwin <msg>`), with per-user cooldown and concurrency limits
+- **`evolve <prompt>`** — owner-only. runs **Antigravity (`agy`)** to write a standalone cog into `evolved/`, lints it with an allowlist AST check (also re-checked on boot), backs up existing cogs for rollback, and hot-loads/reloads it.
+  - **`evolve list`** — shows loaded evolved cogs and their commands
+  - **`evolve status`** — shows `EVOLVE_MODE` and whether `sandbox` / `agy` is reachable
+  - **`evolve undo <name>`** — unloads and deletes an evolved cog
 
-> **Heads up:** `evolve` runs **Antigravity (`agy`)** and executes agent-generated Python directly on your host. If `agy` isn't installed yet, the first `evolve` call installs it automatically (Linux/macOS) and tells you to run `agy login` for Google OAuth. The AST check is only a basic sanity check, not a sandbox — keep it owner-only.
+> **Heads up:** the AST allowlist lint (`cogs_lint.py`) is best-effort to reduce accidents — **not** a sandbox. Real isolation comes from running `agy` in the separate `sandbox` container (`EVOLVE_MODE=sandbox`), which has no `.env`, no bot secrets, and no access to the repo. In `EVOLVE_MODE=local`, `agy` runs on your host and can read `.env` and the process environment.
 
 ---
 
-## Setup
+## Setup (Local)
+
+Requires **Python 3.11+**.
 
 ```bash
 git clone https://github.com/SunTzv/darwin.git
@@ -38,48 +43,75 @@ Turn on **Message Content Intent** in the [Discord Developer Portal](https://dis
 python bot.py
 ```
 
-That's it.
+If `agy` isn't installed yet in `local` mode, the first `evolve` call installs it (Linux/macOS) and tells you to run `agy login` for Google OAuth.
 
-## Docker
+---
 
-`agy` is baked into the image, `./evolved` is bind-mounted so generated cogs persist across rebuilds, and `agy_auth` persists your Antigravity OAuth session.
+## Docker (Recommended for `evolve`)
+
+`compose.yaml` runs two hardened services (`cap_drop: [ALL]`, `pids_limit`, `mem_limit`, `no-new-privileges`):
+- **`darwin`** (`bot` target) — holds `DISCORD_TOKEN` / `LLM_*`, has **no `agy` binary**
+- **`sandbox`** (`sandbox` target) — runs `agy`, holds **no secrets or repo files**, mounts only `./evolved:/work/evolved`, `agy_auth`, and a shared `jobs` volume
 
 ```bash
 cp .env.example .env
 # fill in DISCORD_TOKEN and LLM_* in .env
 docker compose up -d --build
-docker compose exec -it darwin agy login   # one-time Google OAuth
+docker compose exec -it sandbox agy login   # one-time Google OAuth
 docker compose logs -f
 ```
 
 Using **Podman** instead (no Docker daemon needed)?
 
 ```bash
-podman build --build-arg UID=$(id -u) --build-arg GID=$(id -g) -t darwin .
-podman run -d --name darwin --init --userns=keep-id \
-  --env-file .env \
-  -v ./evolved:/app/evolved:Z \
+podman build --target bot --build-arg HOST_UID=$(id -u) --build-arg HOST_GID=$(id -g) -t darwin-bot .
+podman build --target sandbox --build-arg HOST_UID=$(id -u) --build-arg HOST_GID=$(id -g) -t darwin-sandbox .
+podman volume create darwin_jobs
+podman volume create darwin_agy_auth
+
+podman run -d --name darwin-sandbox --init --userns=keep-id \
+  -v ./evolved:/work/evolved:Z \
   -v darwin_agy_auth:/home/darwin/.gemini \
-  darwin
-podman exec -it darwin agy login   # one-time Google OAuth
-podman logs -f darwin
+  -v darwin_jobs:/jobs \
+  darwin-sandbox
+
+podman run -d --name darwin --init --userns=keep-id \
+  --env-file .env -e EVOLVE_MODE=sandbox -e EVOLVE_JOBS_DIR=/jobs \
+  -v ./evolved:/app/evolved:Z \
+  -v darwin_jobs:/jobs \
+  darwin-bot
+
+podman exec -it darwin-sandbox agy login   # one-time Google OAuth
 ```
 
 - Using Ollama on your Linux host? Set `LLM_BASE_URL=http://host.docker.internal:11434/v1`.
-- Non-1000 host UID/GID with Docker? Build with `UID=$(id -u) GID=$(id -g) docker compose up -d --build` so `./evolved` stays writable.
-- On Fedora/RHEL with SELinux enforcing, `:Z` on `./evolved:/app/evolved:Z` (already shown in the Podman command above) lets the container write generated cogs.
+- Non-1000 host UID/GID with Docker? Build with `HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up -d --build` (don't use `UID`, it's readonly in bash).
+- On Fedora/RHEL with SELinux enforcing, `:Z` on `./evolved` (already shown in the Podman commands above) lets the container write generated cogs.
+
+---
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt && pytest
+```
 
 ---
 
 ## Layout
 
 ```text
-bot.py            # entry point + safe extension loading
-cogs/core.py      # ping, chat, @mention listener, LLM helper
-cogs/evolve.py    # owner-only evolve (via agy) & evolve undo
-evolved/          # where generated cogs live (gitignored, safe-loaded on boot)
-Dockerfile        # python-slim + non-root user + agy
-compose.yaml      # persistent evolved/ & agy_auth volumes
+bot.py            # entry point, logging, boot-time lint, error handler
+config.py         # loads .env into frozen Settings and pops secrets from os.environ
+cogs_lint.py      # best-effort allowlist AST linter for evolved cogs
+darwin_agy.py     # shared agy subprocess, stream-json parsing, env scrubbing
+sandbox_worker.py # stdlib-only worker polling /jobs inside the sandbox container
+cogs/core.py      # ping, chat, @mention listener, rate limits, fence-aware splitting
+cogs/evolve.py    # owner-only evolve, list, status, undo, backup & integrity guard
+evolved/          # where generated cogs live (gitignored, linted & safe-loaded on boot)
+tests/            # pytest suite
+Dockerfile        # multi-target build (bot & sandbox)
+compose.yaml      # two-service hardened sandbox layout
 ```
 
 ---
