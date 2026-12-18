@@ -27,7 +27,7 @@ cp .env.example .env
 
 Open `.env` and fill in `DISCORD_TOKEN` plus your LLM details. Any OpenAI-compatible endpoint works:
 
-- **Gemini:** `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai` · `LLM_MODEL=gemini-2.5-flash`
+- **Gemini:** `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai` · `LLM_MODEL=gemini-3.5-flash-lite` (fallback: `gemma-4-31b-it`)
 - **OpenAI / OpenRouter / Ollama:** just swap the base URL and model
 
 Turn on **Message Content Intent** in the [Discord Developer Portal](https://discord.com/developers/applications) or the bot won't see commands.

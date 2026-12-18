@@ -8,7 +8,8 @@ from discord.ext import commands
 MAX_DISCORD_LEN = 1950
 LLM_TIMEOUT = 45.0
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_FALLBACK_MODEL = "gemma-4-31b-it"
 
 SYSTEM_PROMPT = (
     "You are Darwin, a sharp, concise, helpful Discord bot. "
@@ -44,46 +45,66 @@ def split_message(text: str, limit: int = MAX_DISCORD_LEN) -> list[str]:
 
 
 async def ask_llm(prompt: str, *, system: str = SYSTEM_PROMPT) -> str:
-    """Call any OpenAI-compatible chat completions endpoint (including Gemini's OpenAI endpoint)."""
+    """Call any OpenAI-compatible chat completions endpoint with optional fallback model."""
     api_key = os.getenv("LLM_API_KEY", "").strip()
     base_url = (os.getenv("LLM_BASE_URL", DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL).rstrip("/")
-    model = os.getenv("LLM_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    primary_model = os.getenv("LLM_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    fallback_raw = os.getenv("LLM_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip()
 
     if not api_key and "localhost" not in base_url and "127.0.0.1" not in base_url:
         raise RuntimeError("Set LLM_API_KEY in .env first.")
+
+    models = [primary_model]
+    for m in fallback_raw.split(","):
+        m = m.strip()
+        if m and m not in models:
+            models.append(m)
 
     url = f"{base_url}/chat/completions"
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": prompt},
-        ],
-    }
-
+    last_error: Exception | None = None
     async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-        resp = await client.post(url, headers=headers, json=payload)
+        for model in models:
+            is_gemma = model.lower().startswith("gemma")
+            messages = (
+                [{"role": "user", "content": f"{system}\n\n{prompt}"}]
+                if is_gemma
+                else [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ]
+            )
+            payload = {"model": model, "messages": messages}
 
-    if resp.status_code >= 400:
-        detail = resp.text[:300].strip()
-        raise RuntimeError(f"LLM API error ({resp.status_code}): {detail}")
+            try:
+                resp = await client.post(url, headers=headers, json=payload)
+            except httpx.HTTPError as exc:
+                last_error = RuntimeError(f"LLM request failed ({model}): {exc}")
+                continue
 
-    data = resp.json()
-    try:
-        content = data["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as exc:
-        raise RuntimeError(f"Unexpected LLM response format: {exc}") from exc
+            if resp.status_code >= 400:
+                detail = resp.text[:300].strip()
+                last_error = RuntimeError(f"LLM API error ({model}, {resp.status_code}): {detail}")
+                continue
 
-    if isinstance(content, list):
-        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-    content = (content or "").strip()
-    if not content:
-        raise RuntimeError("LLM returned an empty response.")
-    return content
+            data = resp.json()
+            try:
+                content = data["choices"][0]["message"]["content"]
+            except (KeyError, IndexError, TypeError) as exc:
+                last_error = RuntimeError(f"Unexpected LLM response format ({model}): {exc}")
+                continue
+
+            if isinstance(content, list):
+                content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+            content = (content or "").strip()
+            if content:
+                return content
+            last_error = RuntimeError(f"LLM returned an empty response ({model}).")
+
+    raise last_error or RuntimeError("All configured LLM models failed.")
 
 
 class Core(commands.Cog):
