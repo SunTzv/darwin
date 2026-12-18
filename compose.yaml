@@ -1,0 +1,21 @@
+services:
+  darwin:
+    build:
+      context: .
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+    env_file: .env
+    volumes:
+      - ./evolved:/app/evolved
+      - agy_auth:/home/darwin/.gemini
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    init: true
+    mem_limit: 1g
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  agy_auth:

@@ -53,7 +53,7 @@ async def ask_llm(prompt: str, *, system: str = SYSTEM_PROMPT, timeout: float = 
     fallback_raw = os.getenv("LLM_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip()
 
     hostname = (urlparse(base_url).hostname or "").lower()
-    if not api_key and hostname not in {"localhost", "127.0.0.1", "::1", "ollama"}:
+    if not api_key and hostname not in {"localhost", "127.0.0.1", "::1", "ollama", "host.docker.internal"}:
         raise RuntimeError("Set LLM_API_KEY in .env first.")
 
     models = [primary_model]
